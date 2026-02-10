@@ -1,4 +1,4 @@
-\# Speech-to-text whisper GUI
+# Speech-to-text whisper GUI
 
 
 
@@ -6,29 +6,29 @@ Offline speech-to-text desktop app using OpenAI Whisper + PyQt5, with English an
 
 
 
-\## Features
+## Features
 
-\- Loads audio files (.mp3/.m4a/.wav/.flac/.aac/.ogg)
+- Loads audio files (.mp3/.m4a/.wav/.flac/.aac/.ogg)
 
-\- Offline transcription using Whisper (tiny/base/small/medium/large)
+- Offline transcription using Whisper (tiny/base/small/medium/large)
 
-\- Chunk-based processing with progress updates
+- Chunk-based processing with progress updates
 
-\- Saves transcript to a .txt file
+- Saves transcript to a .txt file
 
-\- Avoids flashing FFmpeg console windows in the packaged EXE by converting once, then reading WAV in Python
-
-
-
-\## Requirements
-
-\- Python 3.9+ recommended
-
-\- FFmpeg installed and available on PATH
+- Avoids flashing FFmpeg console windows in the packaged EXE by converting once, then reading WAV in Python
 
 
 
-\## Install
+## Requirements
+
+- Python 3.9+ recommended
+
+- FFmpeg installed and available on PATH
+
+
+
+## Install
 
 ```bash
 
