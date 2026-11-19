@@ -1,9 +1,8 @@
 """
-PyQt5 Speech-to-Text app (English / Persian) with progress
+PyQt5 Speech-to-Text app (English) with progress
 
 What it does
 - Load an audio file (.mp3/.m4a/.wav/…)
-- Choose language (English/Persian)
 - Transcribe offline using Whisper
 - Shows progress by chunking audio (e.g., 60s chunks)
 - Save transcript to .txt
@@ -23,12 +22,21 @@ Why this version avoids flashing cmd windows (in the EXE)
 import os
 import sys
 import math
+import shutil
 import tempfile
 import subprocess
 from dataclasses import dataclass
 
 import numpy as np
 import whisper
+
+if not hasattr(whisper, "load_model"):
+    raise ImportError(
+        "Wrong Python package named 'whisper' is installed (need the Whisper speech package).\n\n"
+        "Fix:\n"
+        "  pip uninstall whisper\n"
+        "  pip install openai-whisper"
+    )
 
 from PyQt5.QtCore import QThread, pyqtSignal, Qt
 from PyQt5.QtWidgets import (
@@ -46,29 +54,73 @@ QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 @dataclass
 class JobConfig:
     audio_path: str
-    language: str          # "en" or "fa"
+    language: str          # "en"
     model_name: str        # tiny/base/small/medium/large
     chunk_seconds: int     # e.g., 60
 
 
 CREATE_NO_WINDOW = 0x08000000
 
+_FFMPEG_EXE: str | None = None
+
+
+def _subprocess_hide_window_kwargs() -> dict:
+    if sys.platform == "win32":
+        return {"creationflags": CREATE_NO_WINDOW}
+    return {}
+
+
+def _resolve_ffmpeg_executable() -> str:
+    """Find a working ffmpeg (PATH, Homebrew, or imageio-ffmpeg bundle)."""
+    global _FFMPEG_EXE
+    if _FFMPEG_EXE:
+        return _FFMPEG_EXE
+
+    candidates: list[str] = []
+    if path := shutil.which("ffmpeg"):
+        candidates.append(path)
+    for path in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            candidates.append(path)
+    try:
+        import imageio_ffmpeg
+
+        candidates.append(imageio_ffmpeg.get_ffmpeg_exe())
+    except Exception:
+        pass
+
+    hide = _subprocess_hide_window_kwargs()
+    for exe in candidates:
+        try:
+            subprocess.run(
+                [exe, "-version"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+                **hide,
+            )
+            _FFMPEG_EXE = exe
+            return exe
+        except Exception:
+            continue
+
+    if sys.platform == "darwin":
+        hint = (
+            "Install FFmpeg, for example:\n"
+            "  brew install ffmpeg\n"
+            "  conda install -c conda-forge ffmpeg\n"
+            "  pip install imageio-ffmpeg"
+        )
+    elif sys.platform == "win32":
+        hint = "Install FFmpeg and add it to PATH, then restart your PC."
+    else:
+        hint = "Install FFmpeg and ensure it is on your PATH."
+
+    raise RuntimeError(f"FFmpeg not found.\n\n{hint}")
+
 
 def _require_ffmpeg():
-    # minimal check: try running ffmpeg -version
-    try:
-        subprocess.run(
-            ["ffmpeg", "-version"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=CREATE_NO_WINDOW,
-            check=True
-        )
-    except Exception:
-        raise RuntimeError(
-            "FFmpeg not found on PATH.\n"
-            "Install FFmpeg and add it to PATH, then restart your PC."
-        )
+    _resolve_ffmpeg_executable()
 
 
 def _ffmpeg_to_wav16k_mono(src_path: str, dst_path: str):
@@ -76,8 +128,9 @@ def _ffmpeg_to_wav16k_mono(src_path: str, dst_path: str):
     Convert any audio to WAV, 16kHz, mono, PCM s16le.
     Run ffmpeg hidden (no flashing console).
     """
+    ffmpeg = _resolve_ffmpeg_executable()
     cmd = [
-        "ffmpeg", "-y",
+        ffmpeg, "-y",
         "-i", src_path,
         "-ac", "1",
         "-ar", "16000",
@@ -89,7 +142,7 @@ def _ffmpeg_to_wav16k_mono(src_path: str, dst_path: str):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        creationflags=CREATE_NO_WINDOW
+        **_subprocess_hide_window_kwargs(),
     )
     if p.returncode != 0:
         raise RuntimeError(f"FFmpeg conversion failed:\n{p.stderr[-1500:]}")
@@ -204,7 +257,7 @@ class TranscribeWorker(QThread):
 class SpeechToTextApp(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Speech-to-text (English / Persian) — Whisper")
+        self.setWindowTitle("Speech-to-text (English) — Whisper")
         self.setWindowIcon(QIcon("audio_text.ico"))
         self.setMinimumSize(740, 520)
 
@@ -217,11 +270,6 @@ class SpeechToTextApp(QWidget):
 
         self.lbl_file = QLabel("No file selected.")
         self.lbl_file.setWordWrap(True)
-
-        # Language selection
-        self.cmb_lang = QComboBox()
-        self.cmb_lang.addItem("English", "en")
-        self.cmb_lang.addItem("Persian (Farsi)", "fa")
 
         # Model selection
         self.cmb_model = QComboBox()
@@ -267,9 +315,6 @@ class SpeechToTextApp(QWidget):
 
         opts_box = QGroupBox("Options")
         opts_layout = QHBoxLayout()
-        opts_layout.addWidget(QLabel("Language:"))
-        opts_layout.addWidget(self.cmb_lang)
-        opts_layout.addSpacing(12)
         opts_layout.addWidget(QLabel("Model:"))
         opts_layout.addWidget(self.cmb_model)
         opts_layout.addSpacing(12)
@@ -296,7 +341,7 @@ class SpeechToTextApp(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Select audio file",
-            "",
+            os.path.join(os.path.expanduser("~"), "Downloads"),
             "Audio files (*.mp3 *.m4a *.wav *.flac *.aac *.ogg);;All files (*.*)"
         )
         if not path:
@@ -320,7 +365,7 @@ class SpeechToTextApp(QWidget):
 
         cfg = JobConfig(
             audio_path=self.audio_path,
-            language=self.cmb_lang.currentData(),
+            language="en",
             model_name=self.cmb_model.currentData(),
             chunk_seconds=int(self.cmb_chunk.currentData())
         )
@@ -363,8 +408,12 @@ class SpeechToTextApp(QWidget):
         text = self.txt_out.toPlainText().strip()
         if not text:
             return
+        # Default: ~/Downloads/<audio file name>.txt
+        stem = os.path.splitext(os.path.basename(self.audio_path or "transcript"))[0]
+        downloads = os.path.join(os.path.expanduser("~"), "Downloads")
+        default_path = os.path.join(downloads, stem + ".txt")
         out_path, _ = QFileDialog.getSaveFileName(
-            self, "Save transcript", "transcript.txt", "Text file (*.txt)"
+            self, "Save transcript", default_path, "Text file (*.txt)"
         )
         if not out_path:
             return
